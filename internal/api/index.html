@@ -1,0 +1,74 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>War Room</title>
+<style>
+  body{font-family:system-ui;margin:1rem}
+  main{display:flex;gap:1rem;flex-wrap:wrap}
+  section{flex:1;min-width:12rem;background:#f2f2f2;padding:.5rem;border-radius:8px}
+  article{background:#fff;padding:.5rem;margin:.5rem 0;border-radius:6px}
+</style>
+<h1>War Room: <span id="name"></span></h1>
+<form id="add"><input id="title" placeholder="New card" maxlength="200" required> <button>Add</button></form>
+<p id="status"></p>
+<main></main>
+<script>
+const room = new URLSearchParams(location.search).get('room') || 'demo';
+const user = 'guest-' + Math.floor(Math.random() * 10000);
+const base = '/rooms/' + encodeURIComponent(room);
+const cols = ['todo', 'doing', 'done'];
+const cards = new Map();
+let lastSeq = 0;
+document.getElementById('name').textContent = room;
+
+function render() {
+  const main = document.querySelector('main');
+  main.replaceChildren(...cols.map(col => {
+    const box = document.createElement('section');
+    box.append(Object.assign(document.createElement('h2'), {textContent: col}));
+    [...cards.values()].filter(c => c.col === col)
+      .sort((a, b) => a.pos < b.pos ? -1 : a.pos > b.pos ? 1 : a.id - b.id)
+      .forEach(c => {
+        const el = document.createElement('article');
+        el.textContent = c.title + ' ';
+        const next = cols[cols.indexOf(col) + 1];
+        if (next) {
+          const b = Object.assign(document.createElement('button'), {textContent: '→'});
+          b.onclick = () => move(c, next);
+          el.append(b);
+        }
+        box.append(el);
+      });
+    return box;
+  }));
+}
+
+async function move(c, col) {
+  const res = await fetch(base + '/cards/' + c.id, {method: 'PUT',
+    body: JSON.stringify({title: c.title, col, pos: c.pos, version: c.version})});
+  if (res.status === 409) alert('Someone else changed this card. Try again.');
+}
+
+function connect() {
+  const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  const ws = new WebSocket(scheme + location.host + base + '/ws?user=' + user + '&last_seq=' + lastSeq);
+  const status = document.getElementById('status');
+  ws.onopen = () => status.textContent = 'connected as ' + user;
+  ws.onmessage = m => {
+    const e = JSON.parse(m.data);
+    lastSeq = e.seq;
+    cards.set(e.card.id, e.card);
+    render();
+  };
+  ws.onclose = () => { status.textContent = 'reconnecting...'; setTimeout(connect, 1000); };
+}
+
+document.getElementById('add').onsubmit = async ev => {
+  ev.preventDefault();
+  const input = document.getElementById('title');
+  await fetch(base + '/cards', {method: 'POST', body: JSON.stringify({title: input.value, col: 'todo'})});
+  input.value = '';
+};
+render();
+connect();
+</script>
